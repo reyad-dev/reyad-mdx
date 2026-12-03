@@ -24,8 +24,45 @@
   // روابط آمنة فقط
   function safeUrl(url) {
     var u = String(url || '').trim();
-    if (/^\s*javascript:/i.test(u) || /^\s*vbscript:/i.test(u)) return '#';
+    if (/^\s*(?:javascript|vbscript):/i.test(u)) return '#';
+    if (/^\s*data:/i.test(u) && !/^\s*data:image\/(?:png|jpe?g|gif|webp|avif);/i.test(u)) return '#';
     return u;
+  }
+
+  // تنقية وسوم HTML المسموح بها من أي خصائص تنفيذية أو روابط خطرة
+  function sanitizeTag(tagHtml) {
+    if (/^<\s*\/|^<!--/i.test(tagHtml)) return tagHtml;
+    return tagHtml.replace(/<([a-zA-Z0-9]+)([\s\S]*?)(\/?)>/, function (_, tag, attrs, selfClose) {
+      if (!attrs) return '<' + tag + selfClose + '>';
+      var clean = '';
+      var attrRe = /([a-zA-Z_:][\w:.-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+      var m;
+      while ((m = attrRe.exec(attrs))) {
+        var name = m[1];
+        var lname = name.toLowerCase();
+        if (/^on/.test(lname)) continue;
+        var val = m[2] !== undefined ? m[2] : (m[3] !== undefined ? m[3] : m[4]);
+        if (val === undefined) {
+          clean += ' ' + name;
+        } else {
+          if (lname === 'href' || lname === 'src' || lname === 'action' || lname === 'formaction' || lname === 'poster') {
+            val = safeUrl(val);
+          }
+          clean += ' ' + name + '="' + escAttr(val) + '"';
+        }
+      }
+      return '<' + tag + clean + selfClose + '>';
+    });
+  }
+
+  function sanitizeHtmlBlock(raw) {
+    return String(raw)
+      .replace(/<\s*\/?\s*(?:script|style|object|embed|applet|base|meta|link|form)\b[^>]*>/gi, function (m) {
+        return esc(m);
+      })
+      .replace(/<([a-zA-Z][a-zA-Z0-9-]*)(\s[^>]*?)?(\/?)>/g, function (m) {
+        return sanitizeTag(m);
+      });
   }
 
   // توليد معرّف (id) يدعم العربية
@@ -62,7 +99,10 @@
   function plainOf(text) {
     return String(text)
       .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/~~~[\s\S]*?~~~/g, ' ')
       .replace(/`[^`]*`/g, ' ')
+      .replace(/(!?\[[^\]]*\])\([^)]*\)/g, '$1')
+      .replace(/(\[[^\]]*\])\[[^\]]*\]/g, '$1')
       .replace(/https?:\/\/\S+/g, ' ')
       .replace(/<[^>]*>/g, ' ');
   }
@@ -104,13 +144,66 @@
   };
 
   function matchClose(src, start, open, close) {
-    // يرجّع فهرس القوس المغلق المطابق
+    // يرجّع فهرس القوس المغلق المطابق مع تخطي الهروب والكود السطري
     var depth = 0;
     for (var i = start; i < src.length; i++) {
       var c = src[i];
       if (c === '\\') { i++; continue; }
+      if (c === '`' && open !== '(') {
+        var run = /^`+/.exec(src.slice(i))[0];
+        var closeRe = new RegExp('(^|[^`])' + run + '(?!`)');
+        var cm = closeRe.exec(src.slice(i + run.length));
+        if (cm) { i += run.length + cm.index + cm[1].length + run.length - 1; continue; }
+        i += run.length - 1; continue;
+      }
       if (c === open) depth++;
       else if (c === close) { depth--; if (depth === 0) return i; }
+    }
+    return -1;
+  }
+
+  function findDelimEnd(src, start, delim, isUnderscore) {
+    var ch0 = delim[0];
+    var dlen = delim.length;
+    var runStart = start;
+    while (runStart > 0 && src[runStart - 1] === ch0) runStart--;
+    var runEnd = start + dlen;
+    while (runEnd < src.length && src[runEnd] === ch0) runEnd++;
+
+    var afterRun = src[runEnd];
+    if (!afterRun || /\s/.test(afterRun)) return -1;
+    if (isUnderscore && /[\p{L}\p{N}_]/u.test(src[runStart - 1] || '')) return -1;
+
+    var j = start + dlen;
+    while (j < src.length) {
+      var ch = src[j];
+      if (ch === '\\' && j + 1 < src.length) { j += 2; continue; }
+      if (ch === '`') {
+        var run = /^`+/.exec(src.slice(j))[0];
+        var closeRe = new RegExp('(^|[^`])' + run + '(?!`)');
+        var cm = closeRe.exec(src.slice(j + run.length));
+        if (cm) { j += run.length + cm.index + cm[1].length + run.length; continue; }
+        j += run.length; continue;
+      }
+      if (ch === '<') {
+        var tm = /^<(?:!--[\s\S]*?--|(?:https?|ftp):\/\/[^>\s]+|[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+|\/?[a-zA-Z][a-zA-Z0-9]*(?:\s[^<>]*)?\/?)>/.exec(src.slice(j));
+        if (tm) { j += tm[0].length; continue; }
+      }
+      if (src.startsWith(delim, j) && j > start + dlen) {
+        var cStart = j;
+        while (cStart > start + dlen && src[cStart - 1] === ch0) cStart--;
+        var cEnd = j + dlen;
+        while (cEnd < src.length && src[cEnd] === ch0) cEnd++;
+        if (delim === '**' && src[j + 2] === '*') {
+          j = cEnd - 2;
+        }
+        var prev = src[cStart - 1];
+        var next = src[cEnd] || '';
+        if (prev && !/\s/.test(prev) && (!isUnderscore || !/[\p{L}\p{N}_]/u.test(next))) {
+          return j;
+        }
+      }
+      j++;
     }
     return -1;
   }
@@ -136,18 +229,32 @@
       var c = src[i];
 
       /* --- هروب \x --- */
-      if (c === '\\' && i + 1 < n && /[\\`*_{}\[\]()#+\-.!>~|"'$]/.test(src[i + 1])) {
+      if (c === '\\' && i + 1 < n && /[!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~]/.test(src[i + 1])) {
         out += esc(src[i + 1]); i += 2; continue;
       }
 
       /* --- كود سطري `code` : يُعزل اتجاهيًا دائمًا --- */
       if (c === '`') {
-        var cm = /^(`+)([\s\S]*?[^`])\1(?!`)/.exec(src.slice(i));
+        var openRun = /^`+/.exec(src.slice(i))[0];
+        var closeCodeRe = new RegExp('(^|[^`])' + openRun + '(?!`)');
+        var afterOpenCode = src.slice(i + openRun.length);
+        var cm = closeCodeRe.exec(afterOpenCode);
         if (cm) {
-          var code = cm[2];
-          if (/^ /.test(code) && / $/.test(code) && /[^ ]/.test(code)) code = code.slice(1, -1);
+          var codeEnd = cm.index + cm[1].length;
+          var code = afterOpenCode.slice(0, codeEnd);
+          if (code.length >= 2 && /^ /.test(code) && / $/.test(code) && /[^ ]/.test(code)) code = code.slice(1, -1);
           out += '<code class="md-code-inline" dir="ltr">' + esc(code) + '</code>';
-          i += cm[0].length; continue;
+          i += openRun.length + codeEnd + openRun.length; continue;
+        }
+        out += esc(openRun); i += openRun.length; continue;
+      }
+
+      /* --- معادلة $$...$$ سطرية --- */
+      if (c === '$' && src[i + 1] === '$') {
+        var dmm = /^\$\$([^\n$](?:[\s\S]*?[^\s$])?)\$\$(?!\$)/.exec(src.slice(i));
+        if (dmm) {
+          out += '<span class="md-math md-math-display" dir="ltr">' + esc(dmm[1].trim()) + '</span>';
+          i += dmm[0].length; continue;
         }
       }
 
@@ -157,7 +264,7 @@
         // An amount ending in $ is common in RTL prose. A closing dollar
         // followed by a digit belongs to the next price, not this expression.
         if (/\p{Nd}/u.test(src[i - 1] || '')) mm = null;
-        if (mm && /^\p{Nd}[\p{Nd}.,]*(?:\/|\s+)\p{Script=Arabic}/u.test(mm[1])) mm = null;
+        if (mm && (/،/.test(mm[1]) || (!/\\/.test(mm[1]) && /\p{Script=Arabic}/u.test(mm[1])) || /^\p{Nd}[\p{Nd}.,٫٬]*[،\s]+\p{Nd}/u.test(mm[1]))) mm = null;
         if (mm) {
           // رموز LaTeX البسيطة (زي $\leftarrow$) تتحول للرمز نفسه
           var sym = TEX_SYM[mm[1].trim()];
@@ -189,10 +296,10 @@
         }
       }
 
-      /* --- حاشية سفلية [^1] --- */
+      /* --- حاشية سفلية [^1] (فقط لو لها تعريف في المستند) --- */
       if (c === '[' && src[i + 1] === '^') {
         var fm = /^\[\^([^\]]+)\]/.exec(src.slice(i));
-        if (fm) {
+        if (fm && Object.prototype.hasOwnProperty.call(ctx.footnotes, fm[1])) {
           var key = fm[1];
           ctx.fnOrder = ctx.fnOrder || [];
           var idx = ctx.fnOrder.indexOf(key);
@@ -218,9 +325,9 @@
             }
           }
           var rm = /^\[([^\]]*)\]/.exec(src.slice(b + 1));
-          var refKey = rm ? (rm[1] || label) : label;
-          var ref = ctx.refs[refKey.toLowerCase()];
-          if (ref) {
+          var refKey = (rm ? (rm[1] || label) : label).trim().replace(/\s+/g, ' ').toLowerCase();
+          var ref = Object.prototype.hasOwnProperty.call(ctx.refs, refKey) ? ctx.refs[refKey] : null;
+          if (ref && (rm || !/^\[/.test(src.slice(b + 1)))) {
             out += '<a class="md-link" href="' + escAttr(safeUrl(ref.href)) + '"' +
               (ref.title ? ' title="' + escAttr(ref.title) + '"' : '') + '>' + inline(label, ctx) + '</a>';
             i = b + 1 + (rm ? rm[0].length : 0); continue;
@@ -228,8 +335,12 @@
         }
       }
 
-      /* --- رابط تلقائي <https://...> أو <mail@x.com> --- */
+      /* --- تعليق HTML / رابط تلقائي / وسوم HTML مسموح بها --- */
       if (c === '<') {
+        if (src.startsWith('<!--', i)) {
+          var endCmt = src.indexOf('-->', i + 4);
+          if (endCmt !== -1) { i = endCmt + 3; continue; }
+        }
         var am = /^<((?:https?|ftp):\/\/[^>\s]+)>/.exec(src.slice(i));
         if (am) {
           out += '<a class="md-link" href="' + escAttr(safeUrl(am[1])) + '" dir="ltr">' + esc(am[1]) + '</a>';
@@ -240,16 +351,19 @@
           out += '<a class="md-link" href="mailto:' + escAttr(em[1]) + '" dir="ltr">' + esc(em[1]) + '</a>';
           i += em[0].length; continue;
         }
-        // وسوم HTML مسموح بها بشكل محدود
-        var hm = /^<\/?(b|i|u|em|strong|sub|sup|br|kbd|mark|small|span|del|ins|abbr|bdi|bdo|dir|ruby|rt)(\s[^<>]*)?\/?>/i.exec(src.slice(i));
-        if (hm) { out += hm[0]; i += hm[0].length; continue; }
+        // وسوم HTML مسموح بها بشكل محدود مع تنقية الخصائص
+        var hm = /^<\/?(a|img|b|i|u|em|strong|sub|sup|br|hr|wbr|kbd|mark|small|span|del|ins|abbr|bdi|bdo|dir|ruby|rt|code|var|samp|q|cite|time)(\s[^<>]*)?\/?>/i.exec(src.slice(i));
+        if (hm) { out += sanitizeTag(hm[0]); i += hm[0].length; continue; }
       }
 
       /* --- رابط عاري https://... --- */
-      if ((c === 'h' || c === 'w') && /^(https?:\/\/|www\.)/.test(src.slice(i))) {
-        var bm = /^((?:https?:\/\/|www\.)[^\s<>()\[\]«»"']+)/.exec(src.slice(i));
+      if ((c === 'h' || c === 'w') && (i === 0 || !/[A-Za-z0-9]/.test(src[i - 1])) && /^(https?:\/\/|www\.)/.test(src.slice(i))) {
+        var bm = /^((?:https?:\/\/|www\.)[^\s<>\[\]«»"']+)/.exec(src.slice(i));
         if (bm) {
           var url = bm[1].replace(/[.,;:!?]+$/, '');
+          while (/\)$/.test(url) && (url.match(/\(/g) || []).length < (url.match(/\)/g) || []).length) {
+            url = url.slice(0, -1).replace(/[.,;:!?]+$/, '');
+          }
           var full = /^www\./.test(url) ? 'https://' + url : url;
           out += '<a class="md-link" href="' + escAttr(safeUrl(full)) + '" dir="ltr">' + esc(url) + '</a>';
           i += url.length; continue;
@@ -257,31 +371,30 @@
       }
 
       /* --- تشديد / مائل / شطب / تظليل --- */
-      var rest = src.slice(i);
-      var m;
-      if ((m = /^\*\*\*([\s\S]+?)\*\*\*/.exec(rest))) {
-        out += '<strong><em>' + inline(m[1], ctx) + '</em></strong>'; i += m[0].length; continue;
+      var endIdx;
+      if (src.startsWith('***', i) && (endIdx = findDelimEnd(src, i, '***', false)) !== -1) {
+        out += '<strong><em>' + inline(src.slice(i + 3, endIdx), ctx) + '</em></strong>'; i = endIdx + 3; continue;
       }
-      if ((m = /^\*\*([\s\S]+?)\*\*/.exec(rest))) {
-        out += '<strong>' + inline(m[1], ctx) + '</strong>'; i += m[0].length; continue;
+      if (src.startsWith('**', i) && (endIdx = findDelimEnd(src, i, '**', false)) !== -1) {
+        out += '<strong>' + inline(src.slice(i + 2, endIdx), ctx) + '</strong>'; i = endIdx + 2; continue;
       }
-      if ((m = /^\*([^\s*][\s\S]*?)\*/.exec(rest))) {
-        out += '<em>' + inline(m[1], ctx) + '</em>'; i += m[0].length; continue;
+      if (c === '*' && (endIdx = findDelimEnd(src, i, '*', false)) !== -1) {
+        out += '<em>' + inline(src.slice(i + 1, endIdx), ctx) + '</em>'; i = endIdx + 1; continue;
       }
-      if ((m = /^___([\s\S]+?)___/.exec(rest))) {
-        out += '<strong><em>' + inline(m[1], ctx) + '</em></strong>'; i += m[0].length; continue;
+      if (src.startsWith('___', i) && (endIdx = findDelimEnd(src, i, '___', true)) !== -1) {
+        out += '<strong><em>' + inline(src.slice(i + 3, endIdx), ctx) + '</em></strong>'; i = endIdx + 3; continue;
       }
-      if ((m = /^__([\s\S]+?)__/.exec(rest))) {
-        out += '<strong>' + inline(m[1], ctx) + '</strong>'; i += m[0].length; continue;
+      if (src.startsWith('__', i) && (endIdx = findDelimEnd(src, i, '__', true)) !== -1) {
+        out += '<strong>' + inline(src.slice(i + 2, endIdx), ctx) + '</strong>'; i = endIdx + 2; continue;
       }
-      if ((m = /^_([^\s_][\s\S]*?)_/.exec(rest)) && !/[\w؀-ۿ]/.test(src[i - 1] || '')) {
-        out += '<em>' + inline(m[1], ctx) + '</em>'; i += m[0].length; continue;
+      if (c === '_' && (endIdx = findDelimEnd(src, i, '_', true)) !== -1) {
+        out += '<em>' + inline(src.slice(i + 1, endIdx), ctx) + '</em>'; i = endIdx + 1; continue;
       }
-      if ((m = /^~~([\s\S]+?)~~/.exec(rest))) {
-        out += '<del>' + inline(m[1], ctx) + '</del>'; i += m[0].length; continue;
+      if (src.startsWith('~~', i) && (endIdx = findDelimEnd(src, i, '~~', false)) !== -1) {
+        out += '<del>' + inline(src.slice(i + 2, endIdx), ctx) + '</del>'; i = endIdx + 2; continue;
       }
-      if ((m = /^==([\s\S]+?)==/.exec(rest))) {
-        out += '<mark>' + inline(m[1], ctx) + '</mark>'; i += m[0].length; continue;
+      if (src.startsWith('==', i) && (endIdx = findDelimEnd(src, i, '==', false)) !== -1) {
+        out += '<mark>' + inline(src.slice(i + 2, endIdx), ctx) + '</mark>'; i = endIdx + 2; continue;
       }
 
       /* --- فاصل سطر --- */
@@ -298,6 +411,16 @@
 
   var BULLET = /^([ \t]*)([-*+])[ \t]+(.*)$/;
   var ORDERED = /^([ \t]*)(\d{1,9})([.)])[ \t]+(.*)$/;
+  var ORDERED_ONE = /^[ \t]*1[.)][ \t]+/;
+  var TABLE_SEP = /^[ \t]{0,3}\|?[ \t]*:?-{1,}:?[ \t]*(\|[ \t]*:?-{1,}:?[ \t]*)*\|?[ \t]*$/;
+  var HR_RE = /^[ \t]{0,3}((\*[ \t]*){3,}|(-[ \t]*){3,}|(_[ \t]*){3,})$/;
+  var HEADING_ATX_RE = /^[ \t]{0,3}(#{1,6})(?:[ \t]+|$)/;
+  var ANCHOR_LINE_RE = /^[ \t]{0,3}(?:<a\s+(?:[^>]*\b(?:id|name)\s*=\s*(?:"[^"]+"|'[^']+')[^>]*)(?:\/>|>\s*<\/a>)[ \t]*)+$/i;
+  var HTML_OPEN_RE = /^[ \t]{0,3}<(div|section|details|summary|table|thead|tbody|tr|th|td|figure|figcaption|p|center|iframe|video|audio|source|img|hr|br|dl|dt|dd|h[1-6]|ul|ol|li|blockquote|pre|article|aside|header|footer|main|nav|address|picture)\b/i;
+  var HTML_CLOSE_RE = /^[ \t]{0,3}<\/(div|section|details|summary|table|figure|figcaption|p|center|dl|blockquote|article|aside|header|footer|main|nav|address|picture|ul|ol|li|h[1-6]|pre)>[ \t]*$/i;
+  var CONTAINER_TAGS = /^(div|section|details|summary|center|figure|figcaption|blockquote|article|aside|header|footer|main|nav|address)$/i;
+  var REF_DEF_RE = /^[ \t]{0,3}\[([^\]^]+)\]:[ \t]*(<[^>]*>|\S+)(?:[ \t]+(?:"([^"]*)"|'([^']*)'|\(([^)]*)\)))?[ \t]*$/;
+  var FN_DEF_RE = /^[ \t]{0,3}\[\^([^\]]+)\]:[ \t]*(.*)$/;
 
   function indentOf(s) {
     var n = 0;
@@ -307,6 +430,102 @@
       else break;
     }
     return n;
+  }
+
+  function parseFenceOpen(line) {
+    var fm = /^([ \t]*)(`{3,}|~{3,})[ \t]*([^\s]*)[ \t]*(.*)$/.exec(line);
+    if (!fm) return null;
+    var fence = fm[2][0];
+    if (fence === '`' && (fm[3] + fm[4]).indexOf('`') !== -1) return null;
+    return { fence: fence, len: fm[2].length, lang: fm[3].toLowerCase() };
+  }
+
+  function isTableStart(lines, idx) {
+    return lines[idx] && lines[idx].indexOf('|') !== -1 &&
+      lines[idx + 1] && TABLE_SEP.test(lines[idx + 1]);
+  }
+
+  function isBlockInterrupt(lines, idx, allowAnyOrdered) {
+    var l = lines[idx];
+    if (l === undefined || /^[ \t]*$/.test(l)) return true;
+    if (HEADING_ATX_RE.test(l)) return true;
+    if (/^[ \t]{0,3}>/.test(l)) return true;
+    if (parseFenceOpen(l)) return true;
+    if (HR_RE.test(l)) return true;
+    if (BULLET.test(l) || (allowAnyOrdered ? ORDERED.test(l) : ORDERED_ONE.test(l))) return true;
+    if (isTableStart(lines, idx)) return true;
+    if (/^[ \t]{0,3}\$\$/.test(l)) return true;
+    if (/^[ \t]{0,3}<!--/.test(l) && (l.indexOf('-->') === -1 || /-->[ \t]*$/.test(l))) return true;
+    if (ANCHOR_LINE_RE.test(l) || HTML_OPEN_RE.test(l) || HTML_CLOSE_RE.test(l)) return true;
+    return false;
+  }
+
+  function hasUnclosedContainer(rawHtml) {
+    var depth = 0;
+    rawHtml.replace(/<(\/?)([a-zA-Z][a-zA-Z0-9-]*)(?:\s[^<>]*)?(\/?)>/g, function (_, close, tag, selfClose) {
+      if (selfClose || !CONTAINER_TAGS.test(tag)) return;
+      if (close) depth = Math.max(0, depth - 1);
+      else depth++;
+    });
+    return depth > 0;
+  }
+
+  function collectDefinitions(lines, ctx) {
+    var i = 0;
+    while (i < lines.length) {
+      var line = lines[i];
+      var f = parseFenceOpen(line);
+      if (f) {
+        var cl = new RegExp('^[ \\t]*' + (f.fence === '`' ? '`' : '~') + '{' + f.len + ',}[ \\t]*$');
+        i++;
+        while (i < lines.length && !cl.test(lines[i])) i++;
+        i++;
+        continue;
+      }
+      var dm = REF_DEF_RE.exec(line);
+      if (dm) {
+        var refKey = dm[1].trim().replace(/\s+/g, ' ').toLowerCase();
+        var href = dm[2].replace(/^<|>$/g, '');
+        var title = dm[3] !== undefined ? dm[3] : (dm[4] !== undefined ? dm[4] : (dm[5] || ''));
+        if (!title && lines[i + 1]) {
+          var tm = /^[ \t]+(?:"([^"]*)"|'([^']*)'|\(([^)]*)\))[ \t]*$/.exec(lines[i + 1]);
+          if (tm) {
+            title = tm[1] !== undefined ? tm[1] : (tm[2] !== undefined ? tm[2] : (tm[3] || ''));
+            i++;
+          }
+        }
+        if (!Object.prototype.hasOwnProperty.call(ctx.refs, refKey)) {
+          ctx.refs[refKey] = { href: href, title: title };
+        }
+        i++;
+        continue;
+      }
+      var fdm = FN_DEF_RE.exec(line);
+      if (fdm) {
+        var body = [fdm[2]];
+        var k = i + 1;
+        while (k < lines.length && (/^[ \t]{4,}/.test(lines[k]) ||
+          (!/^[ \t]*$/.test(lines[k]) && !/^\[\^/.test(lines[k]) && indentOf(lines[k]) > 0))) {
+          body.push(lines[k].replace(/^[ \t]{1,4}/, ''));
+          k++;
+        }
+        ctx.footnotes[fdm[1]] = body.join('\n');
+        i = k;
+        continue;
+      }
+      i++;
+    }
+  }
+
+  function cleanTocText(txt) {
+    return String(txt)
+      .replace(/<[^>]+>/g, '')
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/\[([^\]]+)\]\[[^\]]*\]/g, '$1')
+      .replace(/\\([!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])/g, '$1')
+      .replace(/[*_`~]/g, '')
+      .trim();
   }
 
   function parseBlocks(lines, ctx) {
@@ -322,12 +541,12 @@
       if (isBlank(line)) { i++; continue; }
 
       /* --- كتلة كود مسيّجة ``` أو ~~~ --- */
-      var fm = /^([ \t]*)(`{3,}|~{3,})[ \t]*([^\s`]*)[ \t]*(.*)$/.exec(line);
+      var fm = parseFenceOpen(line);
       if (fm) {
-        var fence = fm[2][0], flen = fm[2].length, lang = (fm[3] || '').toLowerCase();
+        var fence = fm.fence, flen = fm.len, lang = fm.lang;
         var buf = [], j = i + 1;
+        var cl = new RegExp('^[ \\t]*' + (fence === '`' ? '`' : '~') + '{' + flen + ',}[ \\t]*$');
         while (j < lines.length) {
-          var cl = new RegExp('^[ \\t]*' + (fence === '`' ? '`' : '~') + '{' + flen + ',}[ \\t]*$');
           if (cl.test(lines[j])) break;
           buf.push(lines[j]); j++;
         }
@@ -340,15 +559,45 @@
         i = j + 1; continue;
       }
 
+      /* --- تعليق HTML --- */
+      if (/^[ \t]{0,3}<!--/.test(line) && (line.indexOf('-->') === -1 || /-->[ \t]*$/.test(line))) {
+        var hc = i;
+        while (hc < lines.length && lines[hc].indexOf('-->') === -1) hc++;
+        i = hc + 1; continue;
+      }
+
+      /* --- مرساة HTML مستقلة <a id="..."></a> أو <a name="..."></a> --- */
+      if (ANCHOR_LINE_RE.test(line)) {
+        var anchors = '';
+        line.replace(/<a\s+([^>]*?)(?:\/>|>\s*<\/a>)/gi, function (_, attrs) {
+          var idMatch = /\b(?:id|name)\s*=\s*(?:"([^"]+)"|'([^']+)')/i.exec(attrs);
+          if (idMatch) {
+            anchors += '<a id="' + escAttr(idMatch[1] || idMatch[2]) + '" class="md-anchor-target"></a>';
+          }
+        });
+        html += anchors;
+        i++; continue;
+      }
+
       /* --- تعريف مرجع رابط --- */
-      var dm = /^[ \t]{0,3}\[([^\]^]+)\]:[ \t]*(\S+)(?:[ \t]+["'(]([^"')]*)["')])?[ \t]*$/.exec(line);
+      var dm = REF_DEF_RE.exec(line);
       if (dm) {
-        ctx.refs[dm[1].toLowerCase()] = { href: dm[2], title: dm[3] || '' };
+        var dmKey = dm[1].trim().replace(/\s+/g, ' ').toLowerCase();
+        var dmHref = dm[2].replace(/^<|>$/g, '');
+        var dmTitle = dm[3] !== undefined ? dm[3] : (dm[4] !== undefined ? dm[4] : (dm[5] || ''));
+        if (!dmTitle && lines[i + 1] && /^[ \t]+(?:"([^"]*)"|'([^']*)'|\(([^)]*)\))[ \t]*$/.test(lines[i + 1])) {
+          var tmNext = /^[ \t]+(?:"([^"]*)"|'([^']*)'|\(([^)]*)\))[ \t]*$/.exec(lines[i + 1]);
+          dmTitle = tmNext[1] !== undefined ? tmNext[1] : (tmNext[2] !== undefined ? tmNext[2] : (tmNext[3] || ''));
+          i++;
+        }
+        if (!Object.prototype.hasOwnProperty.call(ctx.refs, dmKey)) {
+          ctx.refs[dmKey] = { href: dmHref, title: dmTitle };
+        }
         i++; continue;
       }
 
       /* --- تعريف حاشية [^1]: نص --- */
-      var fdm = /^[ \t]{0,3}\[\^([^\]]+)\]:[ \t]*(.*)$/.exec(line);
+      var fdm = FN_DEF_RE.exec(line);
       if (fdm) {
         var body = [fdm[2]];
         var k = i + 1;
@@ -359,19 +608,38 @@
         i = k; continue;
       }
 
+      /* --- كتلة معادلة رياضية $$...$$ --- */
+      if (/^[ \t]{0,3}\$\$/.test(line)) {
+        var sameLineMath = /^[ \t]{0,3}\$\$(.+?)\$\$[ \t]*$/.exec(line);
+        if (sameLineMath) {
+          html += '<div class="md-math-block" dir="ltr">' + esc(sameLineMath[1].trim()) + '</div>';
+          i++; continue;
+        }
+        if (/^[ \t]{0,3}\$\$[ \t]*$/.test(line)) {
+          var mb = [], mj = i + 1;
+          while (mj < lines.length && !/^[ \t]{0,3}\$\$[ \t]*$/.test(lines[mj])) {
+            mb.push(lines[mj]); mj++;
+          }
+          if (mj < lines.length) {
+            html += '<div class="md-math-block" dir="ltr">' + esc(mb.join('\n').trim()) + '</div>';
+            i = mj + 1; continue;
+          }
+        }
+      }
+
       /* --- خط فاصل --- */
-      if (/^[ \t]{0,3}((\*[ \t]*){3,}|(-[ \t]*){3,}|(_[ \t]*){3,})$/.test(line)) {
+      if (HR_RE.test(line)) {
         html += '<hr class="md-hr">'; i++; continue;
       }
 
       /* --- عنوان ATX --- */
-      var hm = /^[ \t]{0,3}(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$/.exec(line);
-      if (hm) {
+      var hm = /^[ \t]{0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$/.exec(line);
+      if (hm && (hm[2] !== undefined || /^[ \t]{0,3}#{1,6}[ \t]*$/.test(line))) {
         var lvl = hm[1].length;
-        var txt = hm[2];
+        var txt = (hm[2] || '').replace(/[ \t]+#+[ \t]*$/, '').trim();
         var inner = inline(txt, ctx);
         var id = slugify(txt, ctx.usedIds);
-        ctx.toc.push({ level: lvl, text: txt.replace(/[*_`~]/g, ''), id: id, dir: detectDir(txt) });
+        ctx.toc.push({ level: lvl, text: cleanTocText(txt), id: id, dir: detectDir(txt) });
         html += '<h' + lvl + ' id="' + escAttr(id) + '" class="md-h md-h' + lvl + '"' + dattr(txt) + '>' +
           '<a class="md-anchor" href="#' + escAttr(id) + '" aria-hidden="true">#</a>' + inner + '</h' + lvl + '>';
         i++; continue;
@@ -381,7 +649,7 @@
       if (!isBlank(lines[i + 1]) && /^[ \t]{0,3}(=+|-{2,})[ \t]*$/.test(lines[i + 1] || '') && !BULLET.test(line)) {
         var slvl = /=/.test(lines[i + 1]) ? 1 : 2;
         var sid = slugify(line, ctx.usedIds);
-        ctx.toc.push({ level: slvl, text: line.replace(/[*_`~]/g, '').trim(), id: sid, dir: detectDir(line) });
+        ctx.toc.push({ level: slvl, text: cleanTocText(line), id: sid, dir: detectDir(line) });
         html += '<h' + slvl + ' id="' + escAttr(sid) + '" class="md-h md-h' + slvl + '"' + dattr(line) + '>' +
           '<a class="md-anchor" href="#' + escAttr(sid) + '" aria-hidden="true">#</a>' +
           inline(line.trim(), ctx) + '</h' + slvl + '>';
@@ -391,7 +659,7 @@
       /* --- اقتباس --- */
       if (/^[ \t]{0,3}>/.test(line)) {
         var qb = [], q = i;
-        while (q < lines.length && (/^[ \t]{0,3}>/.test(lines[q]) || (!isBlank(lines[q]) && qb.length))) {
+        while (q < lines.length && (/^[ \t]{0,3}>/.test(lines[q]) || (!isBlank(lines[q]) && qb.length && !isBlockInterrupt(lines, q, true)))) {
           qb.push(lines[q].replace(/^[ \t]{0,3}>[ ]?/, '')); q++;
         }
         var cls = 'md-quote';
@@ -410,14 +678,17 @@
       }
 
       /* --- جدول GFM --- */
-      if (line.indexOf('|') !== -1 && lines[i + 1] && /^[ \t]{0,3}\|?[ \t]*:?-{1,}:?[ \t]*(\|[ \t]*:?-{1,}:?[ \t]*)*\|?[ \t]*$/.test(lines[i + 1])) {
+      if (isTableStart(lines, i)) {
         var splitRow = function (r) {
           r = r.trim().replace(/^\|/, '').replace(/\|$/, '');
           var cells = [], cur = '', inCode = false;
           for (var x = 0; x < r.length; x++) {
             var ch = r[x];
             if (ch === '\\' && r[x + 1] === '|') { cur += '|'; x++; continue; }
-            if (ch === '`') inCode = !inCode;
+            if (ch === '`') {
+              if (!inCode && r.indexOf('`', x + 1) !== -1) inCode = true;
+              else if (inCode) inCode = false;
+            }
             if (ch === '|' && !inCode) { cells.push(cur); cur = ''; continue; }
             cur += ch;
           }
@@ -437,7 +708,9 @@
         var pipeEnd = /\|[ \t]*$/;
         var headClosed = pipeEnd.test(line);
         var rows = [], r2 = i + 2;
-        while (r2 < lines.length && !isBlank(lines[r2]) && lines[r2].indexOf('|') !== -1) {
+        var tablePlain = [line];
+        while (r2 < lines.length && !isBlank(lines[r2]) && lines[r2].indexOf('|') !== -1 &&
+          (/^[ \t]*\|/.test(lines[r2]) || !isBlockInterrupt(lines, r2, true))) {
           var rowSrc = lines[r2], nxt = r2 + 1, joins = 0;
           while (headClosed && !pipeEnd.test(rowSrc) && joins < 8) {
             var nb = nxt;
@@ -446,9 +719,10 @@
             rowSrc += ' ' + lines[nb].trim();
             nxt = nb + 1; joins++;
           }
+          tablePlain.push(rowSrc);
           rows.push(splitRow(rowSrc)); r2 = nxt;
         }
-        var t = '<div class="md-tablewrap"><table class="md-table"><thead><tr>';
+        var t = '<div class="md-tablewrap"' + dattr(tablePlain.join(' ')) + '><table class="md-table"><thead><tr>';
         head.forEach(function (h, ci) {
           t += '<th' + dattr(h) + (aligns[ci] ? ' style="text-align:' + aligns[ci] + '"' : '') + '>' + inline(h, ctx) + '</th>';
         });
@@ -485,22 +759,25 @@
         i = p; continue;
       }
 
+      /* --- وسم إغلاق HTML خام مستقل --- */
+      if (HTML_CLOSE_RE.test(line)) {
+        html += line.trim();
+        i++; continue;
+      }
+
       /* --- HTML خام (كتلة) --- */
-      if (/^[ \t]{0,3}<(div|section|details|summary|table|figure|figcaption|p|center|iframe|video|audio|img|hr|br|dl|dt|dd)\b/i.test(line)) {
+      if (HTML_OPEN_RE.test(line)) {
         var hb = [], h2 = i;
         while (h2 < lines.length && !isBlank(lines[h2])) { hb.push(lines[h2]); h2++; }
-        html += '<div class="md-rawhtml"' + dattr(hb.join(' ')) + '>' + hb.join('\n') + '</div>';
+        var rawBlock = sanitizeHtmlBlock(hb.join('\n'));
+        if (hasUnclosedContainer(rawBlock)) html += rawBlock;
+        else html += '<div class="md-rawhtml"' + dattr(hb.join(' ')) + '>' + rawBlock + '</div>';
         i = h2; continue;
       }
 
       /* --- فقرة --- */
       var pb = [], pi = i;
-      while (pi < lines.length && !isBlank(lines[pi])
-        && !/^[ \t]{0,3}(#{1,6})[ \t]/.test(lines[pi])
-        && !/^[ \t]{0,3}>/.test(lines[pi])
-        && !/^([ \t]*)(`{3,}|~{3,})/.test(lines[pi])
-        && !(pi > i && (BULLET.test(lines[pi]) || ORDERED.test(lines[pi])))
-        && !/^[ \t]{0,3}((\*[ \t]*){3,}|(-[ \t]*){3,}|(_[ \t]*){3,})$/.test(lines[pi])) {
+      while (pi < lines.length && (pi === i || !isBlockInterrupt(lines, pi, false))) {
         pb.push(lines[pi]); pi++;
       }
       if (!pb.length) { pb.push(lines[i]); pi = i + 1; }
@@ -551,6 +828,7 @@
         items[items.length - 1].push(l.replace(new RegExp('^[ \\t]{0,' + (baseIndent + 2) + '}'), ''));
         i++; continue;
       }
+      if (isBlockInterrupt(lines, i, true)) break;
       // استمرار كسول للفقرة
       items[items.length - 1].push(l);
       i++;
@@ -618,14 +896,28 @@
       return '\u0000' + id + '\u0000';
     };
 
-    e = e.replace(/(&quot;[^&\n]*?&quot;|&#39;[^&\n]*?&#39;|`[^`\n]*?`|'[^'\n]*?'|"[^"\n]*?")/g, function (m) {
+    e = e.replace(/(&quot;(?:\\.|(?!&quot;)[^\n])*?&quot;|`[^`\n]*?`|'(?:\\.|[^'\n])*?'|"(?:\\.|[^"\n])*?")/g, function (m) {
       return ph('<span class="tok-str">' + m + '</span>');
     });
-    e = e.replace(/(\/\/[^\n]*|#[^\n]*|--[^\n]*)/g, function (m, g, off, s) {
-      if (/^#[0-9a-fA-F]{3,8}\b/.test(m)) return m;
-      return ph('<span class="tok-cmt">' + m + '</span>');
-    });
-    e = e.replace(/\/\*[\s\S]*?\*\//g, function (m) { return ph('<span class="tok-cmt">' + m + '</span>'); });
+    if (/^(js|ts|css|scss|less|c|cpp|java|go|rs|rust|cs|php|swift|kt|dart|sql)$/.test(lang)) {
+      e = e.replace(/\/\*[\s\S]*?\*\//g, function (m) { return ph('<span class="tok-cmt">' + m + '</span>'); });
+    }
+    if (/^(js|ts|c|cpp|java|go|rs|rust|cs|php|swift|kt|dart|jsonc)$/.test(lang)) {
+      e = e.replace(/(^|[^:])(\/\/[^\n]*)/g, function (_, pre, cmt) {
+        return pre + ph('<span class="tok-cmt">' + cmt + '</span>');
+      });
+    }
+    if (/^(py|sh|yaml|dotenv|env|toml|ini|conf|rb|r|pl|php|dockerfile|makefile)$/.test(lang)) {
+      e = e.replace(/(^|[ \t])(#[^\n]*)/g, function (_, pre, cmt) {
+        if (/^#[0-9a-fA-F]{3,8}\b/.test(cmt)) return _ ;
+        return pre + ph('<span class="tok-cmt">' + cmt + '</span>');
+      });
+    }
+    if (/^(sql|lua|hs)$/.test(lang)) {
+      e = e.replace(/(^|[ \t])(--[^\n]*)/g, function (_, pre, cmt) {
+        return pre + ph('<span class="tok-cmt">' + cmt + '</span>');
+      });
+    }
 
     if (kw) {
       var re = new RegExp('\\b(' + kw.trim().split(/\s+/).join('|') + ')\\b', 'g');
@@ -646,10 +938,10 @@
   function render(src, opts) {
     opts = opts || {};
     DIRMODE = (['smart', 'rtl', 'ltr', 'auto'].indexOf(opts.dir) !== -1) ? opts.dir : 'smart';
-    src = String(src == null ? '' : src).replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ');
+    src = String(src == null ? '' : src).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ');
 
     var ctx = {
-      refs: {}, footnotes: {}, toc: [], usedIds: {}, fnOrder: []
+      refs: Object.create(null), footnotes: Object.create(null), toc: [], usedIds: Object.create(null), fnOrder: []
     };
 
     var frontMatter = null;
@@ -657,6 +949,7 @@
     if (fmm) { frontMatter = fmm[1]; src = src.slice(fmm[0].length); }
 
     var lines = src.split('\n');
+    collectDefinitions(lines, ctx);
     var html = parseBlocks(lines, ctx);
 
     // الحواشي

@@ -606,6 +606,26 @@ html, body {
   font-style: italic;
   color: var(--tok-fn);
 }
+.md-body .md-math-block {
+  font-family: var(--mono-font);
+  font-size: .95em;
+  color: var(--tok-fn);
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px 16px;
+  margin: 0 0 1.2em;
+  overflow-x: auto;
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: center;
+}
+.md-body .md-anchor-target {
+  display: block;
+  height: 0;
+  overflow: hidden;
+  scroll-margin-top: 24px;
+}
 
 /* التلوين */
 .tok-kw  { color: var(--tok-kw); }
@@ -688,6 +708,15 @@ html, body {
 .md-fnref a { color: var(--accent); text-decoration: none; }
 .md-fnback { text-decoration: none; color: var(--accent); }
 .md-rawhtml img { max-width: 100%; border-radius: var(--radius); }
+.md-body details {
+  margin: 0 0 1.15em;
+  padding: .6em 1em;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.md-body summary { cursor: pointer; font-weight: 600; }
+.md-body details[open] > summary { margin-bottom: .6em; }
 
 /* إبراز نتائج البحث */
 .search-hit { background: var(--mark); color: inherit; border-radius: 3px; }

@@ -4,6 +4,8 @@ All notable changes to ReyadMDX are documented here. This project follows [Seman
 
 ## [Unreleased]
 
+## [1.3.3] - 2026-12-03
+
 ### Added
 
 - Installed Windows copies can verify and stage GitHub release installers, prompt to save edited documents, and update in the existing installation folder.
@@ -11,11 +13,13 @@ All notable changes to ReyadMDX are documented here. This project follows [Seman
 ### Fixed
 
 - Windows Setup lists ReyadMDX in Open with and Default apps for `.md`, `.markdown`, `.mdown`, `.mkd`, `.mdx`, and `.txt`. Upgrades refresh the file associations and preserve the user's selected defaults.
+- Markdown rendering and navigation: standalone `<a id>` / `<a name>` anchors and HTML comments no longer appear as raw text; inline `<a>` / `<img>` / `<details>` HTML blocks render safely with sanitized attributes; bottom-defined reference links, regex brackets like `[^a-z]`, snake_case/dunder identifiers, bold spans containing inline code, adjacent tables/headings/lists, `$$...$$` display math, UTF-8 BOM files, syntax highlighting for URLs/CLI flags, and Arabic search with diacritics all render and work accurately.
 
 ### العربية
 
 - يظهر ReyadMDX في «فتح باستخدام» و«التطبيقات الافتراضية» لملفات Markdown والنص على ويندوز. يجدّد المثبّت التسجيل عند التحديث ويحافظ على اختيار المستخدم للتطبيق الافتراضي.
 - يتحقق المحدّث من المثبّت ويتيح حفظ المستندات قبل التحديث في مجلد التثبيت الحالي.
+- إصلاح عرض ملفات Markdown العربية والإنجليزية: إخفاء وسوم المرساة `<a id>` و`<a name>` والتعليقات `<!-- ... -->` وتفعيل التنقل بالروابط الداخلية، ودعم `<details>` والوسوم الآمنة مع تنقية الخصائص، وروابط المراجع المعرّفة بأسفل الملف، ومنع تحوّل الأنماط مثل `[^a-z]` لحاشية، وحماية معرفات الكود والعمليات الحسابية من كسر التنسيق، ودعم معادلات `$$...$$` وملفات UTF-8 BOM، وإصلاح البحث العربي مع التشكيل.
 
 ## [1.3.2] - 2026-11-19
 
@@ -133,3 +137,4 @@ The Windows installer can associate Markdown files with the app. The portable EX
 [1.3.0]: https://github.com/reyad-dev/reyad-mdx/releases/tag/v1.3.0
 [1.3.1]: https://github.com/reyad-dev/reyad-mdx/releases/tag/v1.3.1
 [1.3.2]: https://github.com/reyad-dev/reyad-mdx/releases/tag/v1.3.2
+[1.3.3]: https://github.com/reyad-dev/reyad-mdx/releases/tag/v1.3.3

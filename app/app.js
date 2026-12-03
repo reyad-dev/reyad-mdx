@@ -381,6 +381,15 @@
     render();
   }
 
+  function findPreviewAnchor(id) {
+    if (!id) return null;
+    var candidates = el.preview.querySelectorAll('[id], a[name]');
+    for (var i = 0; i < candidates.length; i++) {
+      if (candidates[i].id === id || candidates[i].getAttribute('name') === id) return candidates[i];
+    }
+    return null;
+  }
+
   function buildToc(toc) {
     if (!toc || !toc.length) {
       el.tocList.innerHTML = '<div style="padding:8px 10px;color:var(--fg-3);font-size:12.5px">—</div>';
@@ -389,14 +398,15 @@
     var html = '';
     toc.forEach(function (h) {
       var hd = (S.dir === 'rtl' || S.dir === 'ltr') ? S.dir : (h.dir || 'auto');
-      html += '<a class="lvl-' + h.level + '" href="#' + h.id + '" data-id="' + h.id + '" dir="' + hd + '" title="' +
+      var hid = window.MDX.escape(h.id);
+      html += '<a class="lvl-' + h.level + '" href="#' + hid + '" data-id="' + hid + '" dir="' + hd + '" title="' +
         window.MDX.escape(h.text) + '">' + window.MDX.escape(h.text) + '</a>';
     });
     el.tocList.innerHTML = html;
     el.tocList.querySelectorAll('a').forEach(function (a) {
       a.addEventListener('click', function (e) {
         e.preventDefault();
-        var target = document.getElementById(a.dataset.id);
+        var target = findPreviewAnchor(a.dataset.id);
         if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
     });
@@ -427,7 +437,9 @@
       if (!href) return;
 
       if (href.charAt(0) === '#') {
-        var target = document.getElementById(decodeURIComponent(href.slice(1)));
+        var rawId = href.slice(1);
+        try { rawId = decodeURIComponent(rawId); } catch (err) {}
+        var target = findPreviewAnchor(rawId);
         if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
         return;
       }
@@ -555,22 +567,26 @@
     while ((n = walker.nextNode())) nodes.push(n);
 
     var needle = norm(q);
+    if (!needle) { el.searchCount.textContent = t('noResults'); return; }
     nodes.forEach(function (node) {
-      var hay = norm(node.nodeValue);
-      var idx = hay.indexOf(needle), from = 0;
+      var text = node.nodeValue;
+      var mapped = normWithMap(text);
+      var hay = mapped.text;
+      var idx = hay.indexOf(needle), fromOrig = 0;
       if (idx === -1) return;
       var frag = document.createDocumentFragment();
-      var text = node.nodeValue;
       while (idx !== -1) {
-        frag.appendChild(document.createTextNode(text.slice(from, idx)));
+        var origStart = mapped.map[idx];
+        var origEnd = mapped.map[idx + needle.length];
+        if (origStart > fromOrig) frag.appendChild(document.createTextNode(text.slice(fromOrig, origStart)));
         var mk = document.createElement('span');
         mk.className = 'search-hit';
-        mk.textContent = text.slice(idx, idx + q.length);
+        mk.textContent = text.slice(origStart, origEnd);
         frag.appendChild(mk);
-        from = idx + q.length;
-        idx = hay.indexOf(needle, from);
+        fromOrig = origEnd;
+        idx = hay.indexOf(needle, idx + needle.length);
       }
-      frag.appendChild(document.createTextNode(text.slice(from)));
+      frag.appendChild(document.createTextNode(text.slice(fromOrig)));
       node.parentNode.replaceChild(frag, node);
     });
 
@@ -590,6 +606,18 @@
       .replace(/[ؤ]/g, 'و')
       .replace(/[ئ]/g, 'ي')
       .toLowerCase();
+  }
+
+  function normWithMap(s) {
+    var out = '', map = [];
+    for (var i = 0; i < s.length; i++) {
+      var ch = s[i];
+      if (/[ً-ْٰـ]/.test(ch)) continue;
+      map.push(i);
+      out += norm(ch);
+    }
+    map.push(s.length);
+    return { text: out, map: map };
   }
 
   function updateHitLabel() {

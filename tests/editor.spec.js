@@ -207,3 +207,97 @@ test('Electron clipboard paste, native context menu, menu undo/redo and branding
     await electron.close();
   }
 });
+
+test('renders anchors, HTML blocks/comments, edge-case Markdown, Arabic/English bidi and search accurately', async ({ page }) => {
+  await page.goto(standalone);
+  const editor = await edit(page);
+  const sample = [
+    '\uFEFF# الرئيسية',
+    '',
+    '| القسم | الرابط |',
+    '|---|---|',
+    '| 1 | [كيف تستخدم هذا الملف؟](#section-1) |',
+    '| 2 | [Main](#main) |',
+    '| 3 | [المرجع][guide] |',
+    '',
+    '<!-- تعليق مخفي -->',
+    '',
+    '<a id="section-1"></a>',
+    '',
+    '## 1. كيف تستخدم هذا الملف؟',
+    '',
+    '<a name="main"></a>',
+    '',
+    '### Main Section',
+    '',
+    'النص يُبنى على `max_items` و public/_redirects مع /_admin/delete وحساب 2 ** 3 و 4 ** 5.',
+    '',
+    '**نص غامق مع `كود ** داخلي` في السطر** ومقارنة من $10، 20$ دولار.',
+    '',
+    'النمط [^a-z] في النص لا يتحول لحاشية بينما المرجع الحقيقي[^1] يعمل.',
+    '',
+    '<details>',
+    '<summary>تفاصيل إضافية</summary>',
+    '',
+    'فقرة **مهمة** داخل التفاصيل مع <a href="javascript:alert(1)" onclick="evil()">رابط منقّى</a>.',
+    '',
+    '</details>',
+    '',
+    '```sh',
+    'npx --no-install supabase --linked',
+    '```',
+    '',
+    '```dotenv',
+    'VITE_URL=https://example.com',
+    '```',
+    '',
+    '$$',
+    'E = mc^2',
+    '$$',
+    '',
+    '- عنصر قائمة',
+    '## C#',
+    '',
+    '[guide]: https://example.com "الدليل"',
+    '[^1]: حاشية فعلية.'
+  ].join('\n');
+
+  await editor.fill(sample);
+  await page.locator('[data-view="preview"]').click();
+
+  const preview = page.locator('#preview');
+  await expect(preview.locator('h1.md-h1')).toHaveText(/الرئيسية/);
+  await expect(preview).not.toContainText('<a id="section-1">');
+  await expect(preview).not.toContainText('<a name="main">');
+  await expect(preview).not.toContainText('تعليق مخفي');
+  await expect(preview).not.toContainText('</details>');
+
+  await expect(preview.locator('#section-1')).toHaveCount(1);
+  await expect(preview.locator('#main')).toHaveCount(1);
+  await expect(preview.locator('a[href="https://example.com"]')).toHaveText('المرجع');
+  await expect(preview.locator('details summary')).toHaveText('تفاصيل إضافية');
+  await expect(preview.locator('details p strong')).toHaveText('مهمة');
+  const sanitizedLink = preview.locator('details a');
+  await expect(sanitizedLink).toHaveAttribute('href', '#');
+  expect(await sanitizedLink.getAttribute('onclick')).toBeNull();
+
+  await expect(preview).toContainText('2 ** 3 و 4 ** 5');
+  await expect(preview).toContainText('public/_redirects');
+  await expect(preview.locator('strong', { hasText: 'نص غامق مع' })).toHaveCount(1);
+  await expect(preview.locator('.md-p bdi')).toHaveText(['$10', '20$']);
+  await expect(preview).toContainText('[^a-z]');
+  await expect(preview.locator('.md-fnref')).toHaveCount(1);
+  await expect(preview.locator('.md-footnotes li')).toHaveCount(1);
+  await expect(preview.locator('.md-math-block')).toHaveText('E = mc^2');
+  await expect(preview.locator('h2.md-h2', { hasText: 'C#' })).toContainText('C#');
+  await expect(preview.locator('code.lang-sh .tok-cmt')).toHaveCount(0);
+  await expect(preview.locator('code.lang-dotenv .tok-cmt')).toHaveCount(0);
+
+  // Clicking #section-1 and #main inside preview scrolls without colliding with app #main
+  await preview.locator('a[href="#section-1"]').click();
+  await preview.locator('a[href="#main"]').click();
+
+  // Arabic search with Tashkeel highlights the exact word
+  await page.locator('#search').fill('يبنى');
+  await expect(page.locator('#preview .search-hit')).toHaveText(['يُبنى']);
+});
