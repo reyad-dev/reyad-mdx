@@ -4,6 +4,8 @@ All notable changes to ReyadMDX are documented here. This project follows [Seman
 
 ## [Unreleased]
 
+## [1.3.4] - 2026-12-13
+
 ### Added
 
 - Render Mermaid and SVG diagrams offline in the desktop, standalone and Android readers. Expand the original source to copy it. HTML export includes rendered diagrams.
