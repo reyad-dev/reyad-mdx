@@ -5,7 +5,7 @@
 # ReyadMDX | Arabic Markdown Reader & Editor
 ### 🌐 Web App · 📱 Android Mobile App · 💻 Windows Desktop Program
 
-**ReyadMDX**, created by **Mohamed Reyad (@reyad-dev)**, is an all-in-one Markdown viewer and editor built from scratch with first-class Arabic RTL/Bidi support, embedded local Arabic fonts (Cairo, Almarai, Tajawal), and zero external dependencies.
+**ReyadMDX**, created by **Mohamed Reyad (@reyad-dev)**, is an all-in-one Markdown viewer and editor built from scratch with first-class Arabic RTL/Bidi support, embedded local Arabic fonts (Cairo, Almarai, Tajawal), and offline diagram rendering.
 
 [![Release](https://img.shields.io/github/v/release/reyad-dev/reyad-mdx?display_name=tag&sort=semver)](https://github.com/reyad-dev/reyad-mdx/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
@@ -25,6 +25,14 @@
 [العربية](#العربية) · [Available Platforms](#available-platforms) · [Features](#features) · [Installation](#installation) · [Shortcuts](#keyboard-shortcuts) · [How it works](#how-the-bidi-engine-works)
 
 </div>
+
+## Diagrams and linked files
+
+Use fenced mermaid or svg blocks for offline diagrams. Expand the source below a diagram to copy it. Invalid diagrams keep their original code. HTML exports embed rendered diagrams. See [the sample document](examples/diagrams.md).
+
+Windows resolves relative images and Markdown links from the open file. The browser and Android can only read files you grant access to. Android blocks automatic remote image downloads and offers a browser link when a remote image fails. For portable documents, embed images or diagrams directly.
+
+The bundled browser scripts come from the npm distributions of Mermaid 12.4.1 and DOMPurify 3.5.1. Their licenses are in app/mermaid.LICENSE and app/purify.LICENSE.
 
 
 ## Discover this project | اكتشف هذا المشروع

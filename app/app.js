@@ -231,8 +231,12 @@
       return;
     }
     var res = window.MDX.render(src, { dir: S.dir });
-    el.preview.innerHTML = res.html;
+    var template = document.createElement('template');
+    template.innerHTML = res.html;
+    resolveImages(template.content);
+    el.preview.replaceChildren(template.content);
     paintHighlights(el.preview);
+    window.renderDiagrams(el.preview, S.uiLang === 'en').then(updateScrollEdge);
     state.docDir = res.docDir;
     buildToc(res.toc);
     applyDir();
@@ -275,7 +279,7 @@
   function previewText(root) {
     var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
       acceptNode: function (node) {
-        return node.parentElement && node.parentElement.closest('.md-codebar, .md-fnback, script, style, button, [hidden]')
+        return node.parentElement && node.parentElement.closest('.md-codebar, .md-diagram summary, .md-fnback, script, style, button, [hidden]')
           ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
       }
     });
@@ -412,6 +416,42 @@
     });
   }
 
+  // Android blocks remote resources. Offer an explicit browser link on load failure.
+  el.preview.addEventListener('error', function (event) {
+    var img = event.target;
+    if (img.tagName !== 'IMG' || !/^https?:\/\//i.test(img.src) || img.closest('a')) return;
+    var link = document.createElement('a');
+    link.className = 'md-link';
+    link.href = img.src;
+    link.textContent = (S.uiLang === 'en' ? 'Open image ↗ ' : 'فتح الصورة ↗ ') + img.alt;
+    img.replaceWith(link);
+  }, true);
+
+  function resolveImages(root) {
+    var desktop = HAS_NATIVE && N.platform !== 'android' && state.path;
+    root.querySelectorAll('img[src]').forEach(function (img) {
+      var src = img.getAttribute('src').trim();
+      img.referrerPolicy = 'no-referrer';
+      if (/^\/\//.test(src)) { img.src = 'https:' + src; return; }
+      if (/^(https?:|data:)/i.test(src)) return;
+      if (desktop && src && !/^(?:[a-z][\w+.-]*:|[\\/]|#)/i.test(src)) {
+        var base = 'file:///' + state.path.replace(/\\/g, '/').split('/').map(encodeURIComponent).join('/').replace(/^([a-z])%3A/i, '$1:');
+        try {
+          var url = new URL(src, base);
+          if (url.protocol === 'file:' && !url.host) { img.src = url.href; return; }
+        } catch (err) {}
+      }
+      img.removeAttribute('src');
+      img.alt = (img.alt || src) + (S.uiLang === 'en' ? ' (local image unavailable)' : ' (الصورة المحلية غير متاحة)');
+    });
+  }
+
+  function goToFragment(fragment) {
+    try { fragment = decodeURIComponent(fragment); } catch (err) {}
+    var target = findPreviewAnchor(fragment);
+    if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
   function wireCodeCopy() {
     el.preview.querySelectorAll('[data-copy]').forEach(function (b) {
       b.textContent = t('copyBtn');
@@ -437,35 +477,42 @@
       if (!href) return;
 
       if (href.charAt(0) === '#') {
-        var rawId = href.slice(1);
-        try { rawId = decodeURIComponent(rawId); } catch (err) {}
-        var target = findPreviewAnchor(rawId);
-        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        goToFragment(href.slice(1));
         return;
       }
+      if (href.startsWith('//')) href = 'https:' + href;
       if (/^[a-z][a-z0-9+.\-]*:/i.test(href)) {
-        // http/https/mailto بس — أي بروتوكول تاني (file: وغيره) ممكن يشغّل برامج
-        if (!/^(https?|mailto):/i.test(href)) return;
+        if (!/^(https?:\/\/|mailto:)/i.test(href)) return;
+        try { href = new URL(href).href; } catch (err) { return; }
         if (HAS_NATIVE) N.openExternal(href);
-        else window.open(href, '_blank', 'noopener');
+        else window.open(href, '_blank', 'noopener,noreferrer');
         return;
       }
       // رابط نسبي لملف Markdown تاني جنب الملف الحالي ⇒ افتحه جوه البرنامج
       var rel = href.split('#')[0].split('?')[0];
       try { rel = decodeURIComponent(rel); } catch (err) { return; }
-      if (HAS_NATIVE && state.path && /\.(md|markdown|mdown|mkd|mdx|txt)$/i.test(rel)) {
+      if (/\.(md|markdown|mdown|mkd|mdx|txt)$/i.test(rel)) {
+        if (!HAS_NATIVE || !state.path || N.platform === 'android') {
+          toast(S.uiLang === 'en' ? 'Open the linked file from the file picker' : 'افتح الملف المرتبط من قائمة فتح');
+          return;
+        }
         // نسبي بس: ممنوع مسار كامل (C:\ أو /) أو مسار شبكة (\\server) من جوه المستند
         if (/^([a-z]:|[\\/])/i.test(rel)) return;
         if (state.dirty) { toast(t('saveFirst')); return; }
         var base = state.path.replace(/[\\/][^\\/]*$/, '');
         var full = base + '/' + rel;
+        var docId = state.documentId;
         N.readPath(full).then(function (r) {
-          if (r.ok) setDoc(r.content, r.path); else toast(t('errOpen'));
+          if (state.documentId !== docId || state.dirty) return;
+          if (!r.ok) { toast(t('errOpen')); return; }
+          setDoc(r.content, r.path);
+          if (href.includes('#')) goToFragment(href.slice(href.indexOf('#') + 1));
         });
         return;
       }
       // دومين من غير بروتوكول (example.com) ⇒ افتحه في المتصفح
-      if (/^[\w-]+(\.[\w-]+)+(\/|$)/.test(href)) {
+      if (/^(?:[\w-]+\.)+[a-z]{2,}(?::\d+)?(?:[/?#]|$)/i.test(href) &&
+          !/\.(?:png|jpg|jpeg|gif|svg|webp|pdf|zip|html?|exe|docx?|xlsx?)$/i.test(rel)) {
         if (HAS_NATIVE) N.openExternal('https://' + href);
         else window.open('https://' + href, '_blank', 'noopener');
       }
@@ -830,16 +877,15 @@
   /* --------------------------- تصدير HTML مستقل -------------------------- */
   async function exportHtml() {
     var res = window.MDX.render(state.source, { dir: S.dir });
-    var rendered = res.html;
-    if (state.highlights.length) {
-      var template = document.createElement('template');
-      template.innerHTML = rendered;
-      paintHighlights(template.content);
-      rendered = template.innerHTML;
-    }
+    var template = document.createElement('template');
+    template.innerHTML = res.html;
+    resolveImages(template.content);
+    if (state.highlights.length) paintHighlights(template.content);
+    await window.renderDiagrams(template.content, S.uiLang === 'en');
+    var rendered = template.innerHTML;
     var css = '';
     // نسخة مستقلة: التنسيقات مضمّنة داخل <style>
-    document.querySelectorAll('style').forEach(function (s) { css += s.textContent + '\n'; });
+    document.querySelectorAll('head style').forEach(function (s) { css += s.textContent + '\n'; });
     if (!css.trim()) {
       try {
         var links = document.querySelectorAll('link[rel=stylesheet]');

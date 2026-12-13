@@ -18,7 +18,12 @@ function inject(src, needle, content) {
   return src.replace(needle, function () { return content; });
 }
 
-let out = html;
+const icon = fs.readFileSync(path.join(dir, 'repo-icon.svg')).toString('base64');
+let out = inject(html, 'repo-icon.svg?v=2', 'data:image/svg+xml;base64,' + icon);
+for (const name of ['mermaid', 'purify']) {
+  const license = fs.readFileSync(path.join(dir, name + '.LICENSE'), 'utf8');
+  out = inject(out, '</head>', '<!-- ' + name + '\n' + license.replace(/--/g, '—') + ' -->\n</head>');
+}
 if (fontsCss) {
   out = inject(
     out,
@@ -39,7 +44,7 @@ out = inject(
   '<script>\n' + js + '\n</script>'
 );
 out = inject(out, '<script src="mobile.js"></script>', '<script>\n' + mobileJs + '\n</script>');
-for (const file of ['version.js', 'updates.js']) {
+for (const file of ['version.js', 'updates.js', 'purify.min.js', 'mermaid.min.js', 'diagrams.js']) {
   out = inject(out, '<script src="' + file + '"></script>',
     '<script>\n' + fs.readFileSync(path.join(dir, file), 'utf8') + '\n</script>');
 }

@@ -54,6 +54,8 @@
       "windows-update.js",
       "preload.js",
       "app/**/*",
+      "!app/fonts/**",
+      "!app/android.js",
       "package.json"
     ],
     "win": {

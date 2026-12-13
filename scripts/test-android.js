@@ -22,7 +22,7 @@ const { execFileSync } = require('node:child_process');
   }
   const stem = 'RMDX-' + String(Date.now()).slice(-6);
   const filename = stem + '.md', copyName = stem + '-copy.md';
-  const original = '# اختبار عربي\n\nOpened with Android\n\n- اشتراك ~100$/شهر → نص ~17$/شهر\n';
+  const original = '# اختبار عربي\n\nOpened with Android\n\n~~~mermaid\nflowchart LR\nA[بداية] --> B[نهاية]\n~~~\n\n- اشتراك ~100$/شهر → نص ~17$/شهر\n';
   const changed = '# محفوظ\n\n' + Array.from({ length: 200 }, (_, i) => 'سطر ' + i + ': example();').join('\n');
   try {
     device.setDefaultTimeout(15000);
@@ -120,6 +120,8 @@ const { execFileSync } = require('node:child_process');
     page = await documentPage(filename);
     await page.locator('[data-view="preview"]').click();
     assert.deepEqual(await page.locator('#preview .md-li bdi').allTextContents(), ['~100$', '~17$']);
+    await page.waitForFunction(() => document.querySelector('#preview .md-diagram img')?.naturalWidth > 0);
+    console.log('PASS: Offline Mermaid in Android WebView');
     async function selectPrice() {
       await page.locator('#preview .md-li bdi').first().evaluate(price => {
         const range = document.createRange();
@@ -134,6 +136,9 @@ const { execFileSync } = require('node:child_process');
     await page.locator('#btnSave').click();
     await page.waitForFunction(() => !document.getElementById('pathbar').classList.contains('is-dirty'));
     assert.match(readSavedFile(filename), /<!-- reyadmdx-highlights-v1:/);
+    // Let WebView flush its asynchronous localStorage writes before terminating the process.
+    await shell('input keyevent KEYCODE_HOME');
+    await new Promise(resolve => setTimeout(resolve, 1500));
     await shell('am force-stop dev.reyad.mdx');
     await shell('am start -W -n dev.reyad.mdx/.MainActivity');
     page = await documentPage(filename);

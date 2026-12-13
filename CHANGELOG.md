@@ -4,6 +4,17 @@ All notable changes to ReyadMDX are documented here. This project follows [Seman
 
 ## [Unreleased]
 
+### Added
+
+- Render Mermaid and SVG diagrams offline in the desktop, standalone and Android readers. Expand the original source to copy it. HTML export includes rendered diagrams.
+- Resolve reference-style images and show a browser link when a remote image fails to load.
+
+### Fixed
+
+- Windows now resolves relative images against the document folder and follows section links into adjacent Markdown documents.
+- Handle protocol-relative web links and trailing Arabic punctuation. Local Markdown filenames no longer open as web domains in the browser.
+- Sanitize rendered HTML with DOMPurify. Embed the standalone favicon and omit duplicate font files from Windows and Android packages.
+
 ## [1.3.3] - 2026-12-03
 
 ### Added

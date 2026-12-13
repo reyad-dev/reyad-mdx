@@ -1,5 +1,5 @@
 /* ==========================================================================
-   ReyadMDX — محرك Markdown داخلي (بدون أي مكتبات خارجية)
+   ReyadMDX — محرك Markdown داخلي (تنقية المخرجات باستخدام DOMPurify)
    مصمم خصيصًا لدعم العربية + الإنجليزية + النص المختلط بدون مشاكل bidi.
    القاعدة الذهبية: كل عنصر كتلي ياخد dir="auto"، وكل نص لاتيني/كود
    ياخد عزل اتجاهي (bdi / unicode-bidi: isolate).
@@ -24,8 +24,8 @@
   // روابط آمنة فقط
   function safeUrl(url) {
     var u = String(url || '').trim();
-    if (/^\s*(?:javascript|vbscript):/i.test(u)) return '#';
-    if (/^\s*data:/i.test(u) && !/^\s*data:image\/(?:png|jpe?g|gif|webp|avif);/i.test(u)) return '#';
+    if (/[\x00-\x1f]/.test(u) || (/^[a-z][a-z0-9+.\-]*:/i.test(u) && !/^(?:https?:\/\/|mailto:|data:)/i.test(u))) return '#';
+    if (/^\s*data:/i.test(u) && !/^\s*data:image\/(?:png|jpe?g|gif|webp|avif|svg\+xml);/i.test(u)) return '#';
     return u;
   }
 
@@ -285,6 +285,16 @@
       /* --- صورة ![alt](src) --- */
       if (c === '!' && src[i + 1] === '[') {
         var ib = matchClose(src, i + 1, '[', ']');
+        if (ib !== -1) {
+          var caption = src.slice(i + 2, ib);
+          var refMatch = /^\[([^\]]*)\]/.exec(src.slice(ib + 1));
+          var imageRef = ctx.refs[((refMatch && refMatch[1]) || caption).trim().replace(/\s+/g, ' ').toLowerCase()];
+          if (imageRef && src[ib + 1] !== '(') {
+            out += '<img class="md-img" src="' + escAttr(safeUrl(imageRef.href)) + '" alt="' + escAttr(caption) + '"' +
+              (imageRef.title ? ' title="' + escAttr(imageRef.title) + '"' : '') + ' loading="lazy">';
+            i = ib + 1 + (refMatch ? refMatch[0].length : 0); continue;
+          }
+        }
         if (ib !== -1 && src[ib + 1] === '(') {
           var idest = parseLinkDest(src, ib + 1);
           if (idest) {
@@ -360,9 +370,9 @@
       if ((c === 'h' || c === 'w') && (i === 0 || !/[A-Za-z0-9]/.test(src[i - 1])) && /^(https?:\/\/|www\.)/.test(src.slice(i))) {
         var bm = /^((?:https?:\/\/|www\.)[^\s<>\[\]«»"']+)/.exec(src.slice(i));
         if (bm) {
-          var url = bm[1].replace(/[.,;:!?]+$/, '');
+          var url = bm[1].replace(/[.,;:!?،؛؟]+$/, '');
           while (/\)$/.test(url) && (url.match(/\(/g) || []).length < (url.match(/\)/g) || []).length) {
-            url = url.slice(0, -1).replace(/[.,;:!?]+$/, '');
+            url = url.slice(0, -1).replace(/[.,;:!?،؛؟]+$/, '');
           }
           var full = /^www\./.test(url) ? 'https://' + url : url;
           out += '<a class="md-link" href="' + escAttr(safeUrl(full)) + '" dir="ltr">' + esc(url) + '</a>';
@@ -416,7 +426,7 @@
   var HR_RE = /^[ \t]{0,3}((\*[ \t]*){3,}|(-[ \t]*){3,}|(_[ \t]*){3,})$/;
   var HEADING_ATX_RE = /^[ \t]{0,3}(#{1,6})(?:[ \t]+|$)/;
   var ANCHOR_LINE_RE = /^[ \t]{0,3}(?:<a\s+(?:[^>]*\b(?:id|name)\s*=\s*(?:"[^"]+"|'[^']+')[^>]*)(?:\/>|>\s*<\/a>)[ \t]*)+$/i;
-  var HTML_OPEN_RE = /^[ \t]{0,3}<(div|section|details|summary|table|thead|tbody|tr|th|td|figure|figcaption|p|center|iframe|video|audio|source|img|hr|br|dl|dt|dd|h[1-6]|ul|ol|li|blockquote|pre|article|aside|header|footer|main|nav|address|picture)\b/i;
+  var HTML_OPEN_RE = /^[ \t]{0,3}<(svg|div|section|details|summary|table|thead|tbody|tr|th|td|figure|figcaption|p|center|iframe|video|audio|source|img|hr|br|dl|dt|dd|h[1-6]|ul|ol|li|blockquote|pre|article|aside|header|footer|main|nav|address|picture)\b/i;
   var HTML_CLOSE_RE = /^[ \t]{0,3}<\/(div|section|details|summary|table|figure|figcaption|p|center|dl|blockquote|article|aside|header|footer|main|nav|address|picture|ul|ol|li|h[1-6]|pre)>[ \t]*$/i;
   var CONTAINER_TAGS = /^(div|section|details|summary|center|figure|figcaption|blockquote|article|aside|header|footer|main|nav|address)$/i;
   var REF_DEF_RE = /^[ \t]{0,3}\[([^\]^]+)\]:[ \t]*(<[^>]*>|\S+)(?:[ \t]+(?:"([^"]*)"|'([^']*)'|\(([^)]*)\)))?[ \t]*$/;
@@ -767,6 +777,15 @@
 
       /* --- HTML خام (كتلة) --- */
       if (HTML_OPEN_RE.test(line)) {
+        if (/^\s*<svg\b/i.test(line)) {
+          var endSvg = i;
+          while (endSvg < lines.length && !/<\/svg\s*>/i.test(lines[endSvg])) endSvg++;
+          if (endSvg < lines.length) {
+            html += '<img class="md-img" alt="SVG" src="data:image/svg+xml;charset=utf-8,' +
+              encodeURIComponent(lines.slice(i, endSvg + 1).join('\n').replace(/<svg\b(?![^>]*\bxmlns=)/i, '<svg xmlns="http://www.w3.org/2000/svg"')) + '">';
+            i = endSvg + 1; continue;
+          }
+        }
         var hb = [], h2 = i;
         while (h2 < lines.length && !isBlank(lines[h2])) { hb.push(lines[h2]); h2++; }
         var rawBlock = sanitizeHtmlBlock(hb.join('\n'));
@@ -969,7 +988,12 @@
       fmHtml = '<div class="md-frontmatter" dir="auto"><pre dir="ltr">' + esc(frontMatter) + '</pre></div>';
     }
 
-    return { html: fmHtml + html, toc: ctx.toc, frontMatter: frontMatter, docDir: detectDir(src.slice(0, 8000)) };
+    var clean = global.DOMPurify.sanitize(fmHtml + html, {
+      USE_PROFILES: { html: true, svg: true, svgFilters: true },
+      FORBID_TAGS: ['style', 'form', 'textarea', 'select', 'foreignObject'],
+      FORBID_ATTR: ['srcset']
+    });
+    return { html: clean, toc: ctx.toc, frontMatter: frontMatter, docDir: detectDir(src.slice(0, 8000)) };
   }
 
   global.MDX = { render: render, slugify: slugify, escape: esc, detectDir: detectDir, dirAttr: dattr };

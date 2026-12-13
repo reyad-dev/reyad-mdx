@@ -36,11 +36,11 @@ android {
     }
 }
 
-tasks.register('prepareReaderAssets', Copy) {
+tasks.register('prepareReaderAssets', Sync) {
     inputs.property('readerVersion', metadata.version)
     from rootProject.file('../app')
     into layout.buildDirectory.dir('generated/readerAssets/reader')
-    include '*.html', '*.css', '*.js', '*.svg', '*.png', 'fonts/**'
+    include '*.html', '*.css', '*.js', '*.svg', '*.png', '*.LICENSE'
     filesMatching('index.html') {
         filter { line -> line.replace('<script src="app.js"></script>',
             '<script src="android.js"></script><script src="app.js"></script>') }

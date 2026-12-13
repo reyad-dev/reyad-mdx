@@ -854,3 +854,9 @@ html, body {
   .md-h { break-after: avoid; }
   a { color: #000 !important; }
 }
+
+.md-body img { max-width: 100%; }
+.md-diagram { margin: 1.2em 0; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.md-diagram > img { display: block; width: 100%; height: auto; background: white; padding: 12px; box-sizing: border-box; }
+.md-diagram summary { padding: .45em 1em; cursor: pointer; font-size: .85em; color: var(--fg-2); }
+.md-diagram .md-codeblock { margin: 0; }
